@@ -22,7 +22,8 @@
 # Steps (the extraction and the rewrite are build_ipa_from_nsp.py's own, reused):
 #   1. find the game profile from the title ID (dm/games/<id>); a game without one is surveyed and packed from a provisional profile (<NSP folder>/<id>_build/profile),
 #      first with --no-push, then built and installed like the others (an experimental build: it may not boot)
-#   2. extract the version to pack (the newest in the folder, or -p) with nx_extract (built with dotnet)
+#   2. extract the version to pack (the newest in the folder, or -p) with nx_extract (built with dotnet), once the drive is checked for the room (the game's size; --no-keep-extracted
+#      deletes the extracted files afterwards)
 #   3. rewrite the code modules for Android (dm/tools/patch_nso.py with DM_TARGET=android) into <id>_build/patched_android_<version>/
 #   (the shaders: split as for iOS, translated to SPIR-V for the Vulkan replay by dm/android/tools/spv_build.py)
 #   4. build the game's host (dm/android, CMake + the NDK), the loader and the self test into the library, and pack the APK (dm/android/tools/build_apk.py) into <data>,
@@ -1124,6 +1125,15 @@ LOW_ROOM = 1 << 30       # a failed install on a phone with less than this free 
 def size_text(n): return f'{n / 1e9:.1f} GB' if n >= 1e9 else f'{max(n, 0) / 1e6:.0f} MB'
 
 
+def drop_extracted(ex, version):   # --no-keep-extracted: the version's extracted files, once the phone has them or the game app is packed (as big as the game, and kept for the next build otherwise)
+    d = ex / version
+    if not d.is_dir(): return 0
+    freed = sum(p.stat().st_size for p in d.rglob('*') if p.is_file())
+    bi.rmtree(d)
+    say(f'deleted {d} ({size_text(freed)}): the next build extracts it again (--no-keep-extracted)')
+    return freed
+
+
 def remote_free(serial, d):   # bytes free on the phone's storage where folder d is, or None
     row = adb(serial, 'shell', f'df -k {sh_quote(d)} 2>/dev/null | tail -n 1', check=False).split()
     return int(row[3]) * 1024 if len(row) >= 4 and row[3].isdigit() else None
@@ -1825,6 +1835,7 @@ def main(argv):
     ap.add_argument('--apk-only', action='store_true', help='build every game host on this computer again from this checkout (no game files needed), pack the app with them '
                     'and install it: the games on the phone get the runtime of this DroidPlay')
     ap.add_argument('--keep-hosts', action='store_true', help='pack the game hosts on this computer as they were built, without building them again from this checkout first')
+    ap.add_argument('--no-keep-extracted', action='store_true', help="delete the extracted files of the version packed (extract/<version>, as big as the game) once the phone has them or the game app is packed: for a build on a drive with little room; the next build extracts them again")
     ap.add_argument('--migrate', action='store_true', help="move a one-game install's files/game to files/games/<--title> on the phone")
     ap.add_argument('--title', help='the title ID for --migrate, --import-save and --restore-backup')
     ap.add_argument('--title-id', default=os.environ.get('TITLE_ID', ''), help='the game to pack when the folder holds several (a cartridge with more than one game): '
@@ -2053,6 +2064,7 @@ def main(argv):
         if a.xapk: say(f'done: {made[0]}. Install it with an XAPK installer on the device; it puts the game data in Android/obb. Or unzip it, install the APK and copy Android/obb/ to the device')
         elif inside: say(f'done: {made[0]}, the game with its data inside. Install it on any Android device (arm64, Vulkan)')
         else: say(f'done: {made[0]} and {made[1].name}. Install the APK, put {made[1].name} anywhere on the device or its SD card, and pick it when the app first opens')
+        if a.no_keep_extracted: drop_extracted(ex, pkg_ver)
         return
     apk = app_with_hosts(sdk, logs, env, a.keep_hosts)   # this game's host is built from this checkout already: the others' that aren't
     if a.no_push:
@@ -2069,6 +2081,7 @@ def main(argv):
                    'romfs_bytes': Path(rom).stat().st_size if bi.rfs.is_image(rom) else None}, romfs_at=romfs_at, romfs_push=not a.no_romfs)
     bi.PROG.end(f'{REMOTE}/games/{g.id}')
     if romfs_at: say(f'the RomFS: {romfs_at}' + (f' (copy {bi.rfs.source(game)} there before playing)' if a.no_romfs else ''))
+    if a.no_keep_extracted: drop_extracted(ex, pkg_ver)
     say(f'done: open DroidPlay on the phone and pick "{label}". Log: {REMOTE}/log.txt (adb logcat -s DroidPlay)')
     if runtime: say('once it reaches its first scene, bring in the shaders it compiled while it ran with --update-shaders (DroidPlay for Windows and Linux: Manage › Update shaders from the phone)')
 

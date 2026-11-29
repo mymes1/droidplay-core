@@ -441,6 +441,13 @@ Those are on top of the extracted game and the package. Yoshi and the Mysterious
 
 While they translate, the Builds page counts the shaders done out of those left to translate (`progress: <done>/<total>` in `spv_build.log`, every 10 seconds). A game with over 100,000 shaders can take hours on a home PC. A translation stopped part-way keeps nothing of that run (its outputs are in `tmp` until it ends), so letting it finish is quickest.
 
+- **The extraction needs the game's size free.** Before it extracts a version, the build compares that with the drive: the size the version's last extraction wrote (its log has
+  it), else the NSPs' sizes. With less room it stops before writing anything (`[RED] there is not enough space on the disk to extract v458752: the game's files take about
+  25.4 GB as an image (RomFS.img), and C:\ has 5.0 GB free …`); one build of Sonic Frontiers' update went on writing for 426 s into a drive with too little room, then ended in
+  .NET's `There is not enough space on the disk`, which names no drive. Moving the game's folder (with its `_build` folder) to a bigger drive, freeing that much, or deleting an
+  `extract/<version>` folder no build uses now are the ways out. A copy cut short is deleted, since an extraction always writes it again from the start (the phone's install
+  resumes instead), and `--no-keep-extracted` deletes the packed version's extracted files once the phone has them or the game app is packed — the next build extracts them
+  again.
 - **The build checks first.** Before it translates, it works out what the shaders left to translate need, and stops when the drive can't hold it:
   `[RED] spv_build: not enough free space to translate … shaders`, with what the drive has and what it needs. Nothing has been translated then, and what the build
   did before (the extraction, the shader split) is kept.

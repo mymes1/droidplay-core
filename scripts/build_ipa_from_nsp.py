@@ -22,7 +22,7 @@
 #   and its RomFS images are written straight from it; the name, display version and icon come from the NACP and icon it carries, else as for a dump (its name record is a packer's label, not the game's), and --icon / ICON gives the app an icon when it carries none.
 #   The newest version in the folder is packed. A version the profile registers (with every version in its shader_versions in the folder) is built from the profile as it is; any other
 #   version (the base game alone, another update) from a profile derived from it in <build folder>/profile: the same settings, and the version's own shaders (derive_profile).
-# Every intermediate file is under the build folder, <id>_build/ in the NSP folder unless --work-dir / WORK_DIR names another: nsp/ (NSZ / XCZ files converted to NSP / XCI with nsz -D, kept for the next build; pip install nsz, or an nsz 5.0 or later executable on PATH), extract/ (the extracted game files, kept for the next build unless KEEP_EXTRACTED / --no-keep-extracted), aoc/ (one RomFS image per DLC index), tools/ (nx_extract, and the Mac host for a run-time shader capture), patched_*/, shader/ (shader package and caches, kept so the next build is fast), logs/ (each step's full output), tmp/, ipa/. The finished IPA also goes beside the build folder by default (the NSP folder, without --work-dir).
+# Every intermediate file is under the build folder, <id>_build/ in the NSP folder unless --work-dir / WORK_DIR names another: nsp/ (NSZ / XCZ files converted to NSP / XCI with nsz -D, kept for the next build; pip install nsz, or an nsz 5.0 or later executable on PATH), extract/ (the extracted game files, as big as the game each and kept for the next build unless KEEP_EXTRACTED / --no-keep-extracted; the drive is checked for the room they need before a version is extracted, and a copy cut short is deleted), aoc/ (one RomFS image per DLC index), tools/ (nx_extract, and the Mac host for a run-time shader capture), patched_*/, shader/ (shader package and caches, kept so the next build is fast), logs/ (each step's full output), tmp/, ipa/. The finished IPA also goes beside the build folder by default (the NSP folder, without --work-dir).
 # The DLC, the rewrite, the shader split and the iOS (or Vulkan) shaders are reused when all their inputs are as at their last successful run (the game files, the tools, the profile, Xcode and the in-repo spirv-cross: fingerprint() keys beside their output);
 #   the iOS shaders' inputs are the shader package's content and the chain's own tools, so a split that runs again and writes the same package leaves them reused.
 #   The chain version header dm/gfx/nvn/dmsh_chain.h (one version for every game) is written again when a chain change was committed without it (chain_header: it follows from the source alone),
@@ -1229,6 +1229,25 @@ def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote t
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
 
 
+DISK_FULL = re.compile(r'No space left on device|not enough space on the disk|The disk is full|\[Errno 28\]|ENOSPC', re.I)
+
+
+def free_space(path):   # bytes free on the volume path (or its nearest existing folder) is on; None where it cannot be read
+    p = Path(os.path.abspath(path))
+    while not p.exists() and p != p.parent: p = p.parent
+    try: return shutil.disk_usage(p).free
+    except OSError: return None
+
+
+def extract_too_big(need, free, ex, name):   # what to say when a version's files cannot fit on the drive ex is on, or None: both numbers, and the ways out
+    if free is None or not need or need <= free: return None
+    folder = Path(os.path.abspath(ex)).parent
+    return (f'there is not enough space on the disk to extract {name}: the game\'s files take about {amount(need, "B")} as an image (RomFS.img), and '
+            f'{Path(os.path.abspath(ex)).anchor or ex} has {amount(free, "B")} free. Free that much, or move the game\'s folder ({folder}) to a drive with room — everything the '
+            'build writes lives in it — or delete an extract/<version> folder under it that no build uses now. The phone\'s install resumes a copy cut short; an extraction does '
+            'not, so this is checked before it starts')
+
+
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g, app):   # the build IDs are checked by the caller (build_mismatch); app: the application read from the packages (--app)
     dst, marker, log = ex / name, g.get('romfs_marker'), logs / f'extract_{name}.log'
     try: reusable = (dst / 'ExeFS' / 'main').exists() and (dst / 'RomFS.img').is_file() and not (dst / 'RomFS').exists() and (rfs.source(dst) / marker).exists()
@@ -1242,8 +1261,27 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g, app):   # the build
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
     def poll():
         n, b = tree_size(tmp); return {'done': b, 'note': f'{n:,} files'}
-    PROG.stage(f'extract {name}', poll=poll, unit='B', total=last[1] if last else base.stat().st_size + (upd.stat().st_size if upd and upd != base else 0), est=not last)
-    run([nx, keys, base, upd or '-', tmp, '--romfs-image'] + extract_flags(app), log)
+    need = last[1] if last else base.stat().st_size + (upd.stat().st_size if upd and upd != base else 0)
+    # The extraction writes the game's files as an image (RomFS.img: Sonic Frontiers' update, 26 GB), which an extraction that stops half way leaves behind in full: a drive
+    # with less free than that fails after minutes of writing (the .NET IOException then names no drive). Said before it starts, from the last extraction's own size or the
+    # NSPs' sizes, and a copy cut short is deleted so a retry needs no more room than the first try did
+    free = free_space(ex)
+    if why := extract_too_big(need, free, ex, name): raise BuildError(why)
+    if free is not None and need and need + max(need // 10, 1 << 30) > free:   # it fits; the rewrite, the shaders and the app written beside it may not
+        PROG.say(f'[RED] {Path(ex).parent} has {amount(free, "B")} free, and the extraction of {name} takes about {amount(need, "B")}: the rewritten modules and the translated '
+                 'shaders are written beside it on the same drive')
+    PROG.stage(f'extract {name}', poll=poll, unit='B', total=need, est=not last)
+    try: run([nx, keys, base, upd or '-', tmp, '--romfs-image'] + extract_flags(app), log)
+    except BuildError:
+        rmtree(tmp)   # the copy cut short is the size of the game and is written again from the start (the phone's install resumes, an extraction does not)
+        try: text = log.read_text(errors='replace')
+        except OSError: text = ''
+        if not DISK_FULL.search(text): raise
+        now = free_space(ex)
+        raise BuildError(f'the drive {Path(os.path.abspath(ex)).anchor or ex} ran out of space while extracting {name}'
+                         + (f' ({amount(now, "B")} free now)' if now is not None else '') + f', which takes about {amount(need, "B")}. {tmp.name} was deleted, so the build '
+                         f'lost nothing else: free that much on this drive, or move the game\'s folder ({Path(ex).parent}) to a drive with room, then build again — the steps '
+                         'done before the extraction are kept') from None
     swap_in(tmp, dst)
     n, b = extracted(log) or (0, 0)
     PROG.end(f'{n:,} files, {amount(b, "B")}')
