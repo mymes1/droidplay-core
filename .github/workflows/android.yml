@@ -27,6 +27,47 @@ defaults:
     shell: bash
 
 jobs:
+  # The porter's extraction tool built for the phone (docs/plan_phone_porter.md): porter.yml publishes it and checks it as an artifact; this job is the
+  # same publish on every pull request, so a change to nx_extract that stops it building for android-arm64 is caught here rather than after a merge.
+  porter:
+    name: nx_extract for android-arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: NDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdk" --licenses > /dev/null
+          "$sdk" --install "ndk;$NDK_VERSION" > /dev/null
+      - name: Publish (NativeAOT, linux-bionic-arm64)
+        run: |
+          cxx="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          test -x "$cxx"
+          dotnet publish dm/tools/nx_extract/android/nx_extract.android.csproj -c Release -r linux-bionic-arm64 \
+            -p:CppCompilerAndLinker="$cxx" \
+            -p:ObjCopyName="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" \
+            -o out/nx_extract
+      - name: Check the binary an Android app can run
+        run: |
+          set -euo pipefail
+          bin="$(find out/nx_extract -maxdepth 1 -type f -name 'nx_extract*' ! -name '*.dbg' ! -name '*.json' | head -1)"
+          test -n "$bin"
+          readelf="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          file "$bin"
+          "$readelf" -h "$bin" | grep -q 'Machine:.*AArch64'
+          "$readelf" -h "$bin" | grep -q 'Type:.*DYN'
+          needed="$("$readelf" -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u)"
+          echo "needs: $needed"
+          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e '' || true)"
+          if [ -n "$extra" ]; then echo "::error::links libraries an Android app has no loader path for: $extra"; exit 1; fi
+          mkdir -p dist && cp "$bin" dist/libnx_extract.so && ls -l dist/
+
   host:
     name: Android host build and packing tests
     runs-on: ubuntu-24.04
