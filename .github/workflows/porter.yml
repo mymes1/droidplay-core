@@ -57,8 +57,8 @@ jobs:
             -p:ObjCopyName="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" \
             -o out/nx_extract 2>&1 | tee publish.log
           rc="${PIPESTATUS[0]}"
-          if [ "$rc" -ne 0 ]; then   # the log itself lives on a host this repository's sandbox cannot reach: the errors go into the check's annotations
-            grep -m 20 -E 'error|warning IL' publish.log | while IFS= read -r l; do echo "::error::$l"; done
+          if [ "$rc" -ne 0 ]; then   # the log itself lives on a host this repository's sandbox cannot reach: its last lines go into the check's annotations
+            tail -n 12 publish.log | sed 's/^/::error::/' || true
             exit "$rc"
           fi
       - name: Check the binary an Android app can run
