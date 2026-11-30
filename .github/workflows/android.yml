@@ -69,7 +69,7 @@ jobs:
           "$readelf" -h "$bin" | grep -q 'Type:.*DYN'
           needed="$("$readelf" -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u)"
           echo "needs: $needed"
-          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e '' || true)"
+          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e libz.so -e '' || true)"
           if [ -n "$extra" ]; then echo "::error::links libraries an Android app has no loader path for: $extra"; exit 1; fi
           mkdir -p dist && cp "$bin" dist/libnx_extract.so && ls -l dist/
 

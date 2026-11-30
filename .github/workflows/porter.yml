@@ -70,10 +70,10 @@ jobs:
           file "$bin"
           # an aarch64 ELF
           "$readelf" -h "$bin" | grep -q 'Machine:.*AArch64'
-          # dynamically linked against bionic's own few, and nothing else: an APK's lib folder has no loader search path for more
+          # dynamically linked against the NDK's public libraries and nothing else: an APK's lib folder has no loader search path for more
           needed="$("$readelf" -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u)"
           echo "needs: $needed"
-          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e '' || true)"
+          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e libz.so -e '' || true)"
           if [ -n "$extra" ]; then echo "::error::links libraries an Android app has no loader path for: $extra"; exit 1; fi
           # it is a PIE executable, the only kind Android will start from the lib folder
           "$readelf" -h "$bin" | grep -q 'Type:.*DYN'
