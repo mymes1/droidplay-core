@@ -55,7 +55,12 @@ jobs:
           dotnet publish dm/tools/nx_extract/android/nx_extract.android.csproj -c Release -r linux-bionic-arm64 \
             -p:CppCompilerAndLinker="$cxx" \
             -p:ObjCopyName="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" \
-            -o out/nx_extract
+            -o out/nx_extract 2>&1 | tee publish.log
+          rc="${PIPESTATUS[0]}"
+          if [ "$rc" -ne 0 ]; then   # the log itself lives on a host this repository's sandbox cannot reach: the errors go into the check's annotations
+            grep -m 20 -E 'error|warning IL' publish.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit "$rc"
+          fi
       - name: Check the binary an Android app can run
         run: |
           set -euo pipefail
