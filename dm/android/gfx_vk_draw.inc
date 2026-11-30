@@ -2183,12 +2183,13 @@ static int rne_on(void) {
         else LOG("[vk] DM_VK_UNORM8_RNE=0: an 8-bit UNORM target keeps this GPU's conversion of a tie"); }
     return v;
 }
-static uint32_t rne_locs(const pipe_key *k) {   // the locations whose target is an 8-bit UNORM image
+static uint32_t rne_locs(const pipe_key *k) {   // the locations whose target is an 8-bit UNORM image (A8B8G8R8_UNORM_PACK32 is an RGBA8 target in a 32-bit word, as R8G8B8A8_UNORM is)
     if (k->tf || !rne_on()) return 0;
     uint32_t m = 0;
     for (uint32_t i = 0; i < k->ncolor && i < 8; i++) {
         VkFormat f = k->rk.color[i];
-        if (f == VK_FORMAT_R8_UNORM || f == VK_FORMAT_R8G8_UNORM || f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM) m |= 1u << i;
+        if (f == VK_FORMAT_R8_UNORM || f == VK_FORMAT_R8G8_UNORM || f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM ||
+            f == VK_FORMAT_A8B8G8R8_UNORM_PACK32) m |= 1u << i;
     }
     return m;
 }
