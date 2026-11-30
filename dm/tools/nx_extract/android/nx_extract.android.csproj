@@ -34,6 +34,11 @@
   <ItemGroup>
     <Compile Include="../Program.cs" />
   </ItemGroup>
+  <!-- dotnet/runtime's android-bionic.md names this one: NativeAOT's version script for a bionic binary assigns a symbol the C runtime does not
+       export, and the linker stops on it (.NET 8's, dotnet/runtime#92272) -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux-bionic'))">
+    <LinkerArg Include="-Wl,--undefined-version" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="LibHac" Version="0.19.0" />
   </ItemGroup>

@@ -47,14 +47,14 @@ jobs:
           "$sdk" --install "ndk;$NDK_VERSION" > /dev/null
       - name: Publish (NativeAOT, linux-bionic-arm64)
         run: |
-          cxx="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-          test -x "$cxx"
+          # dotnet/runtime's src/coreclr/nativeaot/docs/android-bionic.md: the NDK's clang first on PATH, and the runtime pack's own publish
+          export PATH="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          command -v clang; clang --version | head -1
           dotnet publish dm/tools/nx_extract/android/nx_extract.android.csproj -c Release -r linux-bionic-arm64 \
-            -p:CppCompilerAndLinker="$cxx" \
-            -p:ObjCopyName="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" \
+            -p:DisableUnsupportedError=true -p:PublishAotUsingRuntimePack=true \
             -o out/nx_extract 2>&1 | tee publish.log
           rc="${PIPESTATUS[0]}"
-          if [ "$rc" -ne 0 ]; then   # the log itself lives on a host this repository's sandbox cannot reach: its last lines go into the check's annotations
+          if [ "$rc" -ne 0 ]; then   # the log lives on a host this repository's sandbox cannot reach: its last lines go into the check's annotations
             tail -n 12 publish.log | sed 's/^/::error::/' || true
             exit "$rc"
           fi
