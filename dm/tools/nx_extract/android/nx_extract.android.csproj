@@ -1,0 +1,40 @@
+<!-- nx_extract as the phone runs it: the same Program.cs over LibHac, published by NativeAOT for Android's arm64 bionic, to live in the APK as
+     lib/arm64-v8a/libnx_extract.so and be run as a child process by the launcher's port screen (docs/plan_phone_porter.md). Its own project so that
+     `dotnet build dm/tools/nx_extract`, which the packing scripts run, still finds exactly one project in that folder: this one is in a subfolder and
+     compiles the file above it.
+
+     Publish on Linux with the NDK's clang as the linker:
+       dotnet publish dm/tools/nx_extract/android/nx_extract.android.csproj -c Release -r linux-bionic-arm64 \
+         -p:CppCompilerAndLinker=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang \
+         -p:ObjCopyName=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy
+     NativeAOT compiles for the platform it runs on, so this builds on Linux and WSL, as dmsh_xlate's library does (plan_on_device_shaders.md).
+     .github/workflows/porter.yml does it and checks the result. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-bionic-arm64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- this folder has no sources of its own: the tool's Program.cs is the whole program, as its own project compiles it -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>nx_extract</AssemblyName>
+    <RootNamespace>nx_extract</RootNamespace>
+    <!-- size matters in an APK that carries 151 hosts as well -->
+    <StripSymbols>true</StripSymbols>
+    <IlcGenerateCompleteTypeMetadata>false</IlcGenerateCompleteTypeMetadata>
+    <!-- LibHac's reflection and the invariant-globalization switch leave nothing for trimming to prove, and a NativeAOT warning per type is noise the
+         build should not stop on -->
+    <TrimmerSingleWarn>true</TrimmerSingleWarn>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Program.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="LibHac" Version="0.19.0" />
+  </ItemGroup>
+</Project>

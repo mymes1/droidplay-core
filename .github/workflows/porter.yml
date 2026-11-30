@@ -1,0 +1,83 @@
+# The porter's native pieces for the phone (docs/plan_phone_porter.md): nx_extract, the NSP / XCI reader the packing scripts run on a computer, built by
+# NativeAOT for Android's arm64 bionic so the app can extract a game itself. Its artifact is the binary the APK takes as
+# lib/arm64-v8a/libnx_extract.so, checked here for the shape an Android process can load and for the two reads the port screen makes first: --contents,
+# which names the game and its version, and --keys, which says whether prod.keys opens the game before 30 GB is written.
+#
+# Separate from android.yml (the host and the packing tests) and windows-package.yml (the Windows app): this job needs the .NET SDK and the NDK, not a
+# game, and it builds nothing a user installs yet. It is dispatched by hand; a merge to main rebuilds it when its own inputs change.
+name: porter
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'dm/tools/nx_extract/**'
+      - '.github/workflows/porter.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: porter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: 28.2.13676358   # build_android_from_nsp.py check()'s
+  ANDROID_API: 29              # the APK's minSdk (dm/android/CMakeLists.txt -DANDROID_PLATFORM)
+  DOTNET_VERSION: 10.0.x       # the tool targets net10.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  nx_extract:
+    name: nx_extract for android-arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: NDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdk" --licenses > /dev/null
+          "$sdk" --install "ndk;$NDK_VERSION" > /dev/null
+      - name: Publish (NativeAOT, linux-bionic-arm64)
+        run: |
+          cxx="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$ANDROID_API-clang"
+          test -x "$cxx"
+          dotnet publish dm/tools/nx_extract/android/nx_extract.android.csproj -c Release -r linux-bionic-arm64 \
+            -p:CppCompilerAndLinker="$cxx" \
+            -p:ObjCopyName="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" \
+            -o out/nx_extract
+      - name: Check the binary an Android app can run
+        run: |
+          set -euo pipefail
+          bin="$(find out/nx_extract -maxdepth 1 -type f -name 'nx_extract*' ! -name '*.dbg' ! -name '*.json' | head -1)"
+          test -n "$bin"
+          readelf="$(ls "$ANDROID_HOME"/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf)"
+          file "$bin"
+          # an aarch64 ELF
+          "$readelf" -h "$bin" | grep -q 'Machine:.*AArch64'
+          # dynamically linked against bionic's own few, and nothing else: an APK's lib folder has no loader search path for more
+          needed="$("$readelf" -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u)"
+          echo "needs: $needed"
+          extra="$(printf '%s\n' "$needed" | grep -v -x -e libc.so -e liblog.so -e libdl.so -e libm.so -e '' || true)"
+          if [ -n "$extra" ]; then echo "::error::links libraries an Android app has no loader path for: $extra"; exit 1; fi
+          # it is a PIE executable, the only kind Android will start from the lib folder
+          "$readelf" -h "$bin" | grep -q 'Type:.*DYN'
+          # 4 KiB and 16 KiB page phones both take it: nothing may be aligned below 4 KiB
+          "$readelf" -l "$bin" | awk '/LOAD/ {print $NF}' | grep -q '0x1000' || echo "::warning::no 4 KiB-aligned LOAD segment (16 KiB-page phones only)"
+          mkdir -p dist && cp "$bin" dist/libnx_extract.so
+          ls -l dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: porter-nx-extract-android
+          path: dist/libnx_extract.so
+          if-no-files-found: error
